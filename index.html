@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="si">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>භූගෝල විද්‍යාව - වැලිගම සිතියම (Cloud MCQ Builder)</title>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.0.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.0.0/firebase-database-compat.js"></script>
+
+    <style>
+        :root { --primary: #2c3e50; --accent: #000000; --bg: #f0f2f5; }
+        body { font-family: 'Iskoola Pota', 'Segoe UI', sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; background: var(--bg); }
+        .main-wrapper { display: flex; flex: 1; overflow: hidden; }
+        .questions-side { flex: 1; overflow-y: auto; padding: 20px; background: white; }
+        .map-side { flex: 1.5; background: #333; border-left: 4px solid var(--primary); position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+        .map-tools { position: absolute; top: 10px; left: 10px; z-index: 100; background: rgba(255,255,255,0.9); padding: 8px; border-radius: 8px; display: none; flex-direction: column; gap: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.3); width: 140px; }
+        .tool-btn { padding: 8px; border: 1px solid #ccc; background: white; cursor: pointer; border-radius: 4px; font-size: 13px; transition: 0.2s; text-align: left; }
+        .tool-btn.active { background: var(--accent); color: white; border-color: var(--accent); }
+        .map-container { position: relative; transition: transform 0.2s; transform-origin: 0 0; cursor: crosshair; }
+        .map-image { display: block; max-width: none; pointer-events: none; user-select: none; }
+        .marker { position: absolute; width: 24px; height: 24px; background: #000; color: white; border-radius: 50%; text-align: center; font-size: 13px; font-weight: bold; line-height: 24px; border: 2px solid white; transform: translate(-50%, -50%); z-index: 10; }
+        .draw-box { position: absolute; border: 2px solid #000; background: transparent; pointer-events: none; z-index: 5; }
+        .draw-line { position: absolute; background: #000; transform-origin: 0 50%; pointer-events: none; z-index: 5; }
+        .shape-label { position: absolute; background: white; color: #000; padding: 2px 5px; border-radius: 3px; font-size: 12px; font-weight: bold; border: 1px solid #000; transform: translate(-50%, -120%); cursor: pointer; pointer-events: auto; }
+        .option-container { margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .opt-label { background: #f8f9fa; border: 1px solid #ddd; padding: 10px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: 14px; }
+        .opt-label.correct-ui { background: #d4edda !important; border-color: #28a745 !important; }
+        .opt-label.wrong-ui { background: #f8d7da !important; border-color: #dc3545 !important; }
+        .control-panel { background: var(--primary); padding: 12px; display: flex; justify-content: center; align-items: center; gap: 15px; color: white; }
+        .btn { padding: 10px 18px; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; }
+        .question-block { position: relative; margin-bottom: 25px; padding: 15px; border: 1px solid #eee; border-radius: 8px; border-left: 5px solid var(--primary); background: #fdfdfd; }
+        .delete-btn { position: absolute; top: 10px; right: 10px; background: #e74c3c; color: white; border: none; padding: 4px 8px; border-radius: 4px; display: none; }
+        #qFormOverlay { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: white; padding: 20px; border-radius: 10px; z-index: 200; box-shadow: 0 0 30px rgba(0,0,0,0.5); display: none; width: 320px; color: black; }
+        #qFormOverlay input { width: 93%; padding: 8px; margin-bottom: 8px; border: 1px solid #ccc; }
+    </style>
+</head>
+<body>
+
+<div class="control-panel">
+    <div id="score" style="font-size: 18px;">ලකුණු: --</div>
+    <button class="btn" style="background:#27ae60; color:white;" onclick="checkAll()">පිළිතුරු පරීක්ෂා කරන්න</button>
+    <button class="btn" style="background:var(--accent); color:white;" onclick="enableEditMode()">සංස්කරණ මාදිලිය</button>
+    <button id="saveBtn" class="btn" style="background:#f39c12; color:white;" onclick="uploadToFirebase()">Cloud එකට සුරකින්න</button>
+    <button class="btn" style="background:#e74c3c; color:white;" onclick="exportPDF()">PDF ලබාගන්න</button>
+</div>
+
+<div class="main-wrapper">
+    <div class="questions-side" id="quiz-area">
+        <h2 style="text-align:center;">භූගෝල විද්‍යාව - වැලිගම සිතියම</h2>
+        <div id="questions-container">
+            <p style="text-align:center; color:#888;">දත්ත ලබාගනිමින් පවතී...</p>
+        </div>
+    </div>
+    <div class="map-side">
+        <div class="map-tools" id="toolbar">
+            <button class="tool-btn active" id="tool-point" onclick="setTool('point')">📍 ලක්ෂ්‍යය</button>
+            <button class="tool-btn" id="tool-line" onclick="setTool('line')">📏 රේඛාව</button>
+            <button class="tool-btn" id="tool-box" onclick="setTool('box')">🔲 කොටුව</button>
+            <button class="tool-btn" onclick="changeZoom(1.2)">🔍 +</button>
+            <button class="tool-btn" onclick="changeZoom(0.8)">🔍 -</button>
+        </div>
+        <div class="map-container" id="mapWrapper" onmousedown="handleMouseDown(event)" onmousemove="handleMouseMove(event)" onmouseup="handleMouseUp(event)">
+            <img src="5658.jpg" id="mapImg" class="map-image">
+            <div id="shapesLayer"></div>
+        </div>
+        <div id="qFormOverlay">
+            <h3>නව ප්‍රශ්නය එක් කරන්න</h3>
+            <input type="text" id="qInput" placeholder="ප්‍රශ්නය...">
+            <input type="text" id="ansInput" placeholder="නිවැරදි පිළිතුර">
+            <input type="text" id="w1Input" placeholder="වැරදි පිළිතුර 1">
+            <input type="text" id="w2Input" placeholder="වැරදි පිළිතුර 2">
+            <input type="text" id="w3Input" placeholder="වැරදි පිළිතුර 3">
+            <button class="btn" style="background:#000; color:white; width:100%;" onclick="saveQuestion()">සුරකින්න</button>
+            <button class="btn" style="background:#95a5a6; color:white; width:100%; margin-top:8px;" onclick="cancelDrawing()">අවලංගු කරන්න</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    const firebaseConfig = {
+        apiKey: "AIzaSyAiGVrKLTrE0_O8wJxQkXgWJoB194Qt0t8",
+        authDomain: "map-quiz-app.firebaseapp.com",
+        databaseURL: "https://map-quiz-app-default-rtdb.firebaseio.com",
+        projectId: "map-quiz-app",
+        storageBucket: "map-quiz-app.firebasestorage.app",
+        messagingSenderId: "837046575553",
+        appId: "1:837046575553:web:11d3bcbfa73d552cd6cf40"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const database = firebase.database();
+    let questions = [];
+    let currentTool = 'point';
+    let isEditMode = false;
+    let zoom = 1.0;
+    let isDrawing = false;
+    let startX, startY, tempElement;
+
+    function setTool(t) { currentTool = t; document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active')); document.getElementById('tool-'+t).classList.add('active'); }
+    function enableEditMode() { if(prompt("මුරපදය:") === "4112") { isEditMode = true; document.getElementById('toolbar').style.display = 'flex'; renderAll(); } }
+
+    function handleMouseDown(e) {
+        if(!isEditMode) return;
+        const rect = document.getElementById('mapWrapper').getBoundingClientRect();
+        startX = (e.clientX - rect.left) / zoom;
+        startY = (e.clientY - rect.top) / zoom;
+        isDrawing = true;
+        if(currentTool !== 'point') {
+            tempElement = document.createElement('div');
+            tempElement.className = currentTool === 'box' ? 'draw-box' : 'draw-line';
+            document.getElementById('shapesLayer').appendChild(tempElement);
+        }
+    }
+
+    function handleMouseMove(e) {
+        if(!isDrawing || currentTool === 'point') return;
+        const rect = document.getElementById('mapWrapper').getBoundingClientRect();
+        let curX = (e.clientX - rect.left) / zoom;
+        let curY = (e.clientY - rect.top) / zoom;
+        if(currentTool === 'box') {
+            tempElement.style.left = Math.min(startX, curX) + 'px';
+            tempElement.style.top = Math.min(startY, curY) + 'px';
+            tempElement.style.width = Math.abs(curX - startX) + 'px';
+            tempElement.style.height = Math.abs(curY - startY) + 'px';
+        }
+    }
+
+    function handleMouseUp(e) {
+        if(!isDrawing) return;
+        isDrawing = false;
+        const rect = document.getElementById('mapWrapper').getBoundingClientRect();
+        currentDrawingData = { type: currentTool, x: startX, y: startY, x2: (e.clientX - rect.left) / zoom, y2: (e.clientY - rect.top) / zoom };
+        document.getElementById('qFormOverlay').style.display = 'block';
+    }
+
+    function saveQuestion() {
+        const qText = document.getElementById('qInput').value;
+        const correct = document.getElementById('ansInput').value;
+        const opts = [correct, document.getElementById('w1Input').value, document.getElementById('w2Input').value, document.getElementById('w3Input').value].sort(() => Math.random() - 0.5);
+        questions.push({ ...currentDrawingData, q: qText, correct: correct, options: opts });
+        renderAll();
+        closeForm();
+    }
+
+    function renderAll() {
+        const container = document.getElementById('questions-container');
+        const layer = document.getElementById('shapesLayer');
+        container.innerHTML = ''; layer.innerHTML = '';
+        questions.forEach((d, i) => {
+            const label = i + 1;
+            if(d.type === 'point') layer.innerHTML += `<div class="marker" style="left:${d.x}px; top:${d.y}px">${label}</div>`;
+            else if(d.type === 'box') layer.innerHTML += `<div class="draw-box" style="left:${d.x}px; top:${d.y}px; width:${Math.abs(d.x2-d.x)}px; height:${Math.abs(d.y2-d.y)}px;"><div class="shape-label" style="left:50%; top:0;">${label}</div></div>`;
+            
+            let optsHtml = d.options.map(o => `<label class="opt-label" onclick="selectMcq(this, ${i}, '${o}')"><input type="radio" name="mcq${i}"> <span>${o}</span></label>`).join('');
+            container.innerHTML += `<div class="question-block" id="block${i}"><strong>${label}. ${d.q}</strong><div class="option-container">${optsHtml}</div><div id="feedback${i}"></div></div>`;
+        });
+    }
+
+    function uploadToFirebase() {
+        const btn = document.getElementById('saveBtn');
+        btn.disabled = true; btn.innerText = "සුරකිමින්...";
+        database.ref('mapQuiz/questions').set(questions).then(() => {
+            btn.innerText = "සාර්ථකව සුරැකුණා! ✅";
+            btn.style.backgroundColor = "#2ecc71";
+            setTimeout(() => { btn.innerText = "Cloud එකට සුරකින්න"; btn.style.backgroundColor = "#f39c12"; btn.disabled = false; }, 3000);
+        });
+    }
+
+    function selectMcq(el, idx, val) { questions[idx].userSelection = val; }
+    function checkAll() {
+        questions.forEach((d, i) => {
+            const block = document.getElementById(`block${i}`);
+            block.querySelectorAll('.opt-label').forEach(opt => {
+                const text = opt.querySelector('span').innerText;
+                if(text === d.correct) opt.classList.add('correct-ui');
+                else if(d.userSelection === text) opt.classList.add('wrong-ui');
+            });
+        });
+    }
+
+    function loadFromFirebase() { database.ref('mapQuiz/questions').on('value', s => { if(s.val()) { questions = s.val(); renderAll(); } }); }
+    function changeZoom(f) { zoom *= f; document.getElementById('mapWrapper').style.transform = `scale(${zoom})`; }
+    function closeForm() { document.getElementById('qFormOverlay').style.display = 'none'; }
+    function cancelDrawing() { if(tempElement) tempElement.remove(); closeForm(); }
+    function exportPDF() { html2pdf().from(document.getElementById('quiz-area')).save(); }
+
+    window.onload = loadFromFirebase;
+</script>
+</body>
+</html>
